@@ -67,3 +67,7 @@ scripts/               Build and signing scripts
 ## Credits
 
 The Dock spring model is based on measurements published at [SpaceSwitchSpeed](https://bisak.github.io/SpaceSwitchSpeed/high-refresh-rate/).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
