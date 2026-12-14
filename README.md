@@ -1,0 +1,68 @@
+# Space Glide
+
+A tiny macOS menu bar app that makes switching Spaces with a trackpad swipe feel faster.
+
+When you lift your fingers mid-swipe, macOS plays its own spring animation to finish the switch. Space Glide picks up the swipe exactly where your fingers left it and finishes it on a curve you choose, so the Space lands sooner without a jump. You can adjust the curve and its duration in a live editor.
+
+> **Heads up:** Space Glide uses private macOS APIs (the Dock's gesture events, IOHIDEvent and SkyLight). It checks that each one exists at launch and hands the gesture back to macOS whenever anything looks unfamiliar. A future macOS update can still break it.
+
+## Features
+
+- **Apple-style finish.** A model of the Dock's own spring, compressed into the duration you pick (180–900 ms).
+- **Curve editor.** Ease out, ease in-out, linear, or a custom Bezier you drag by hand, with a live preview.
+- **Fixed finishes.** Smooth, Quick and Short presets.
+- **Release speed.** Instead of animating, rewrites the velocity macOS sees when you let go.
+- **Measurements.** The menu shows how long the Space change took, with and without the boost.
+- **Safe fallbacks.** Multiple displays with separate Spaces, swipes at the first or last Space, and unexpected events are all left to macOS.
+
+## Requirements
+
+- macOS 27 or later
+- A trackpad (or Magic Trackpad) with the horizontal Spaces swipe turned on
+- Xcode 27 command line tools to build
+
+## Build and run
+
+```bash
+make cert   # one time: creates a local signing certificate (see below)
+make run    # build, quit any running copy, launch
+```
+
+Then open the **Glide** menu, choose **Set Up Device Control…** and turn on Space Glide in **System Settings → Privacy & Security → Accessibility**.
+
+| Command        | What it does                                              |
+| -------------- | --------------------------------------------------------- |
+| `make build`   | Builds and signs `build/Space Glide.app`                  |
+| `make run`     | Builds, quits the running copy, launches the new one      |
+| `make test`    | Runs the unit tests for the curve and layout math         |
+| `make check`   | Confirms the private APIs resolve on this macOS build     |
+| `make install` | Copies the app to `~/Applications`                        |
+| `make logs`    | Streams the app's timing log                              |
+| `make clean`   | Removes build products                                    |
+
+### Why `make cert`?
+
+macOS ties the Accessibility permission to an app's code signature. Without a certificate the build is signed ad-hoc, which produces a new signature every time, so macOS asks for permission after every build. `make cert` creates a self-signed certificate called "Space Glide Local Signing" in your login keychain. Builds signed with it keep the permission. To remove it, delete it in Keychain Access.
+
+## How it works
+
+1. An event tap watches the Dock's private swipe events and remembers the last finger position.
+2. When you lift your fingers, Space Glide holds back the release event.
+3. A display link posts progress frames along the selected curve until the swipe reaches the next Space.
+4. It then sends the release with a high velocity so the Dock completes the switch at once.
+
+Every edited event is checked once by encoding and decoding it before anything is held back. If any check fails, the original event passes through untouched.
+
+## Project layout
+
+```
+Sources/GlideCore/     Pure math: spring model, Bezier curves, layout rules (unit-tested)
+Sources/SpaceGlide/    The app: event tap, private API bridge, menu, curve editor
+Tests/GlideCoreTests/  Swift Testing suite for GlideCore
+Resources/Info.plist   Bundle template; version comes from VERSION
+scripts/               Build and signing scripts
+```
+
+## Credits
+
+The Dock spring model is based on measurements published at [SpaceSwitchSpeed](https://bisak.github.io/SpaceSwitchSpeed/high-refresh-rate/).
