@@ -57,7 +57,7 @@ package struct Bezier: Equatable {
     }
 }
 
-package enum Shape: Int, CaseIterable {
+package enum CurveShape: Int, CaseIterable {
     case apple, easeOut, easeBoth, linear, custom
 
     package var title: String { ["Apple-style", "Ease out", "Ease in-out", "Linear", "Custom"][rawValue] }
@@ -73,9 +73,22 @@ package enum Shape: Int, CaseIterable {
     }
 }
 
+/// Progress over time for a landing animation, in the Dock's units.
+package protocol ProgressPath: Sendable {
+    var duration: Double { get }
+    func at(_ elapsed: Double) -> Double
+}
+
+/// Scales a landing time to the share of a Space still to travel, so a
+/// short trip is quicker. Never below `minimum`.
+package func remainingSeconds(_ seconds: Double, remaining: Double, step: Double, minimum: Double = 0.12) -> Double {
+    guard seconds.isFinite, step > 0 else { return seconds }
+    return max(min(seconds, minimum), seconds * (max(0, min(1, remaining / step))).squareRoot())
+}
+
 // The path a released swipe follows from the finger's position to the
 // neighboring Space, in the Dock's own progress units.
-package struct Curve {
+package struct Curve: ProgressPath {
     private let custom: Bezier?
     private let spring: DockSpring?
     package let start: Double
@@ -105,3 +118,117 @@ package struct Curve {
         return start + (goal - start) * fraction
     }
 }
+
+/// Slides a landing back to where its swipe began (progress 0), on the same
+/// curve shape as going forward, mirrored: it leaves quickly and settles.
+package struct ReturnPath: ProgressPath {
+    private let curve: Curve
+    package let from: Double
+    /// -1 when sliding back from behind the start (a swipe reversed past it).
+    private let sign: Double
+    package var duration: Double { curve.duration }
+
+    package init(from: Double, speed: Double, seconds: Double, appleStyle: Bool = false, custom: Bezier? = nil) {
+        self.from = abs(from)
+        sign = from < 0 ? -1 : 1
+        // Curve stops at 99.9% of its distance, so this one stops exactly at `from`.
+        curve = Curve(start: 0, distance: max(0.0001, self.from) / 0.999, speed: speed, seconds: seconds,
+                      appleStyle: appleStyle, custom: custom)
+    }
+
+    package func at(_ elapsed: Double) -> Double {
+        sign * max(0, from - curve.at(elapsed))
+    }
+}
+
+/// One continuous move across several Spaces, in Space units (1 = one
+/// Space), like one bigger swipe: the user's curve stretched over the whole
+/// trip, leaving at the screen's current speed and settling on `target`.
+package struct MomentumPath: Sendable {
+    package let start: Double
+    package let target: Double
+    package let duration: Double
+    private let curve: Curve
+
+    /// `velocity` is in Spaces per second toward `target`; `seconds` is a
+    /// single switch's time (longer trips take sublinearly longer).
+    /// Apple-style and the plain finish leave at `velocity` themselves. A
+    /// Bezier keeps its landing; its takeoff handle is set so it leaves at
+    /// `velocity`, as speed matching does for trackpad swipes.
+    package init(start: Double, velocity: Double, target: Double, seconds: Double,
+                 appleStyle: Bool = false, custom: Bezier? = nil) {
+        self.start = start
+        self.target = max(start + 0.0001, target)
+        let distance = self.target - start
+        let speed = velocity.isFinite ? max(0, velocity) : 0
+        let time = max(0.05, seconds * distance.squareRoot())
+        // Curve stops at 99.9% of its distance, so this one stops exactly on target.
+        curve = Curve(start: 0, distance: distance / 0.999, speed: speed, seconds: time,
+                      appleStyle: appleStyle, custom: custom.map { Self.takingOff($0, slope: speed * time / distance) })
+        duration = curve.duration
+    }
+
+    /// `curve` with its first handle moved along its own height so the
+    /// curve starts at `slope` (progress per unit time). Landing untouched.
+    static func takingOff(_ curve: Bezier, slope: Double) -> Bezier {
+        var v = curve.values
+        guard slope.isFinite, slope > 0 else { return curve }
+        if v[0] * slope <= 1 {
+            v[1] = v[0] * slope
+        } else {
+            v[1] = 1
+            v[0] = 1 / slope
+        }
+        return Bezier(v)
+    }
+
+    package func position(_ elapsed: Double) -> Double {
+        elapsed >= duration ? target : min(target, start + curve.at(elapsed))
+    }
+
+    /// Spaces per second, measured over the next fraction of a millisecond.
+    package func velocity(_ elapsed: Double) -> Double {
+        guard elapsed >= 0, elapsed < duration else { return 0 }
+        let dt = min(0.0002, duration - elapsed)
+        return dt > 0 ? (position(elapsed + dt) - position(elapsed)) / dt : 0
+    }
+
+    /// When the move first reaches `position`.
+    package func time(reaching position: Double) -> Double {
+        if position <= start { return 0 }
+        if position >= target { return duration }
+        var low = 0.0, high = duration
+        for _ in 0..<40 {
+            let mid = (low + high) / 2
+            if self.position(mid) < position { low = mid } else { high = mid }
+        }
+        return high
+    }
+}
+
+/// The part of a `MomentumPath` inside one Space, as the Dock progress of
+/// that Space's own swipe. Starts `offset` seconds into the move. The first
+/// one can start behind 0 (negative): a swipe reversed past where it began.
+package struct SegmentPath: ProgressPath {
+    package let move: MomentumPath
+    package let offset: Double
+    package let segment: Int
+    package let step: Double
+    package let duration: Double
+
+    package init(move: MomentumPath, offset: Double, segment: Int, step: Double) {
+        self.move = move
+        self.offset = offset
+        self.segment = segment
+        self.step = step
+        let isLast = Double(segment + 1) >= move.target - 0.000_001
+        let end = isLast ? move.duration : move.time(reaching: Double(segment + 1))
+        duration = max(0, end - offset)
+    }
+
+    package func at(_ elapsed: Double) -> Double {
+        let floor = segment == 0 ? min(0, move.start) : 0
+        return min(0.999, max(floor, move.position(offset + elapsed) - Double(segment))) * step
+    }
+}
+

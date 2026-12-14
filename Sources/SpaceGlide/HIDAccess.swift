@@ -10,6 +10,7 @@ struct HIDAccess {
     typealias Kind = @convention(c) (CFTypeRef) -> UInt32
     typealias GetFloat = @convention(c) (CFTypeRef, UInt32) -> Double
     typealias SetFloat = @convention(c) (CFTypeRef, UInt32, Double) -> Void
+    typealias SetPhase = @convention(c) (CFTypeRef, UInt16) -> Void
 
     let copy: Copy
     let copyHID: CopyHID
@@ -18,6 +19,8 @@ struct HIDAccess {
     let kind: Kind
     let getFloat: GetFloat
     let setFloat: SetFloat
+    /// Optional: only cancelling a mouse swipe needs it.
+    let setPhase: SetPhase?
 
     static let velocityKind: UInt32 = 9
     static let velocityX = velocityKind << 16
@@ -45,6 +48,7 @@ struct HIDAccess {
         kind = unsafeBitCast(kindAddress, to: Kind.self)
         getFloat = unsafeBitCast(getAddress, to: GetFloat.self)
         setFloat = unsafeBitCast(setFloatAddress, to: SetFloat.self)
+        setPhase = dlsym(ioKit, "IOHIDEventSetPhase").map { unsafeBitCast($0, to: SetPhase.self) }
     }
 
     func velocity(in event: CGEvent) -> Double? {
@@ -72,7 +76,7 @@ struct HIDAccess {
         guard let bytes = revised.data, let check = CGEvent(withDataAllocator: nil, data: bytes),
               DockSwipe.isHorizontal(check),
               check.getIntegerValueField(DockSwipe.phase) == DockSwipe.ended,
-              velocity(in: check) == newSpeed else { return nil }
+              let decoded = velocity(in: check), abs(decoded - Double(Float(newSpeed))) < 0.001 else { return nil }
         return revised
     }
 

@@ -8,6 +8,10 @@ enum DockSwipe {
     static let axis = CGEventField(rawValue: 123)!
     static let velocityX = CGEventField(rawValue: 129)!
     static let phase = CGEventField(rawValue: 132)!
+    /// A second copy of the phase that real releases carry.
+    static let phaseCopy = CGEventField(rawValue: 134)!
+    /// Set on finished releases, clear on cancelled ones.
+    static let releaseFlags = CGEventField(rawValue: 59)!
     static let fluidTouch: Int64 = 23
 
     // Gesture phases as they appear in `phase`.

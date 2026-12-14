@@ -2,8 +2,8 @@ import AppKit
 import QuartzCore
 import GlideCore
 
-// The interactive graph in the Swipe Curve window: plots the curve, lets the
-// user drag the Bezier handles and plays a preview of the timing.
+// The interactive graph in the Settings window's Curve tab: plots the curve,
+// lets the user drag the Bezier handles and plays a preview of the timing.
 @MainActor
 final class CurveGraph: NSView {
     var controls = Bezier([])
@@ -106,114 +106,4 @@ final class CurveGraph: NSView {
         timer = ticker
         RunLoop.main.add(ticker, forMode: .common)
     }
-}
-
-// The "Edit Swipe Curve…" window.
-@MainActor
-final class CurvePanel: NSWindow {
-    private let graph = CurveGraph(frame: NSRect(x: 22,y: 204,width: 448,height: 270))
-    private let modes = NSSegmentedControl(labels: Shape.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    private let message = NSTextField(labelWithString: "")
-    private let duration = NSSlider(value: 420,minValue: 180,maxValue: 900,target:nil,action:nil)
-    private let readout = NSTextField(labelWithString: "")
-    private var axes: [NSSlider] = []
-    private var labels: [NSTextField] = []
-    private var shape = Shape.apple
-    private var saved = Bezier([])
-    var apply: ((Shape, Bezier, Int) -> Void)?
-
-    init() {
-        super.init(contentRect: NSRect(x:0,y:0,width:492,height:542), styleMask:[.titled,.closable,.miniaturizable], backing:.buffered, defer:false)
-        title = "Space Glide — Swipe Curve"
-        isReleasedWhenClosed = false
-        center()
-        let root = contentView!
-        func put(_ view: NSView, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
-            view.frame = NSRect(x:x,y:y,width:w,height:h)
-            root.addSubview(view)
-        }
-        modes.target = self
-        modes.action = #selector(selectMode)
-        modes.segmentDistribution = .fillEqually
-        put(modes,18,490,456,30)
-        root.addSubview(graph)
-        graph.changed = { [weak self] curve in
-            self?.saved = curve
-            self?.shape = .custom
-            self?.commit()
-        }
-        message.font = .systemFont(ofSize:12)
-        message.textColor = .secondaryLabelColor
-        put(message,23,176,448,19)
-        for i in 0..<4 {
-            let x = i < 2 ? 22.0 : 254.0
-            let y = i % 2 == 0 ? 139.0 : 108.0
-            let label = NSTextField(labelWithString:"")
-            label.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
-            label.textColor = i < 2 ? .systemBlue : .systemOrange
-            put(label,x,y+2,64,19)
-            labels.append(label)
-            let slider = NSSlider(value:0,minValue:0,maxValue:1,target:self,action:#selector(adjustAxis(_:)))
-            slider.tag = i
-            slider.isContinuous = true
-            slider.setAccessibilityLabel(["Start time","Start progress","End time","End progress"][i])
-            put(slider,x+62,y,151,23)
-            axes.append(slider)
-        }
-        let caption = NSTextField(labelWithString:"Duration")
-        put(caption,22,65,64,20)
-        duration.target = self
-        duration.action = #selector(adjustDuration)
-        duration.isContinuous = true
-        duration.setAccessibilityLabel("Duration in milliseconds")
-        put(duration,88,65,310,23)
-        readout.alignment = .right
-        readout.font = .monospacedDigitSystemFont(ofSize:13,weight:.medium)
-        put(readout,403,65,67,20)
-        put(NSButton(title:"Restore Apple-style",target:self,action:#selector(restore)),15,14,170,34)
-        put(NSButton(title:"Preview",target:self,action:#selector(preview)),278,14,100,34)
-        let done = NSButton(title:"Done",target:self,action:#selector(done))
-        done.keyEquivalent = "\r"
-        put(done,380,14,97,34)
-    }
-
-    func sync(_ selected: Shape, _ bezier: Bezier, _ ms: Int) {
-        shape = selected
-        saved = bezier
-        duration.integerValue = ms
-        modes.selectedSegment = selected.rawValue
-        graph.milliseconds = ms
-        graph.apple = selected == .apple
-        graph.controls = selected.bezier(saved) ?? saved
-        graph.needsDisplay = true
-        readout.stringValue = "\(ms) ms"
-        message.stringValue = graph.apple ? "The spring adapts to your swipe. Choose Custom to edit the curve." : "Drag blue for takeoff and orange for landing. X is time, Y is progress."
-        for i in 0..<4 {
-            axes[i].doubleValue = graph.controls.values[i]
-            axes[i].isEnabled = !graph.apple
-            labels[i].stringValue = ["X₁","Y₁","X₂","Y₂"][i] + (graph.apple ? "  —" : String(format:"  %.2f", axes[i].doubleValue))
-        }
-    }
-    private func commit() {
-        let ms = Int((duration.doubleValue/10).rounded())*10
-        sync(shape,saved,ms)
-        apply?(shape,saved,ms)
-    }
-    @objc private func selectMode() {
-        shape = Shape(rawValue:modes.selectedSegment) ?? .apple
-        commit()
-        graph.play()
-    }
-    @objc private func adjustAxis(_ slider: NSSlider) {
-        var points = graph.controls.values
-        points[slider.tag] = slider.doubleValue
-        saved = Bezier(points)
-        shape = .custom
-        commit()
-        if NSApp.currentEvent?.type != .leftMouseDragged { graph.play() }
-    }
-    @objc private func adjustDuration() { commit() }
-    @objc private func restore() { shape = .apple; commit(); graph.play() }
-    @objc private func preview() { graph.play() }
-    @objc private func done() { close() }
 }
