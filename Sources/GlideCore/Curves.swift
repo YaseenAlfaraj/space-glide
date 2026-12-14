@@ -73,6 +73,17 @@ package enum CurveShape: Int, CaseIterable {
     }
 }
 
+/// For an interrupted drag, use the measured lift speed, never the artificial
+/// shortcut impulse. Past halfway the Dock can settle on position alone.
+package func handoffSpeed(_ speed: Double, progress: Double, step: Double) -> Double {
+    guard step > 0, progress.isFinite else { return speed }
+    let fraction = progress / step
+    if fraction >= 0.90 { return 0 }
+    let remaining = min(1, (0.90 - fraction) / 0.40)
+    let bounded = copysign(min(abs(speed), AdaptiveTiming.fastestSpeed), speed)
+    return bounded * min(1, remaining * remaining * (3 - 2 * remaining))
+}
+
 /// Progress over time for a landing animation, in the Dock's units.
 package protocol ProgressPath: Sendable {
     var duration: Double { get }

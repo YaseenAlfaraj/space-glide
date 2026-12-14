@@ -22,6 +22,8 @@ struct Landing {
     /// Frames for negative progress: a swipe reversed past where it began
     /// still shows the first direction until it crosses its start.
     var behind: HIDAccess.FrameSource? = nil
+    /// Only finger and mouse-drag landings can be handed off at their last posted frame.
+    var lastDragProgress: Double?
     /// +1 toward the next Space, -1 the previous one.
     var direction: Int { source.logical > 0 ? 1 : -1 }
 }
@@ -35,9 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var gestureTarget: (layout: SpaceLayout, screen: NSScreen)?
     // SkyLight reports the old Space until the Dock finishes switching, so
     // the layout (and with it the first/last Space check) is stale until then.
-    // Swipes that begin before this time are left to the Dock, which knows.
+    // During this window only our own same-display destination is reliable.
     private var settlingUntil: CFTimeInterval = 0
-    private var gestureBeganWhileSettling = false
+    private var needsNativeRelease = false
     private var gestureBeganAt: UInt64 = 0
     private static let nativeSettleTime = 0.7
     private static let landingSettleMargin = 0.25
@@ -71,7 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var appleDuration: Int { settings.durationMS }
     private var matchSwipeSpeed: Bool { settings.matchSwipeSpeed }
     private static let appleMode = GlideSettings.appleMode
-    private static let smoothFinish = GlideSettings.smoothFinish
 
     @objc func showSettings() {
         if settingsWindow == nil {
@@ -150,7 +151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let logical = source.logical
         logger.notice("Progress \(logical, privacy: .public), raw \(raw, privacy: .public), speed \(speed, privacy: .public), spaces \(layout.count, privacy: .public), index \(layout.index, privacy: .public), display \(screen.localizedName, privacy: .public)")
         guard layout.canFinish(logical), raw * speed > 0 else { return false }
-        let releaseSpeed = Double(layout.count) * (targetVelocity == Self.smoothFinish ? 8 : 1500)
         let base = Double(ms) / 1000
         // Shortcut presses arrive as very short swipes; time them as fast flicks.
         let gestureSeconds = Double(end.timestamp &- gestureBeganAt) / 1e9
@@ -165,9 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           custom: custom)
         // Test a complete frame before deferring the physical release.
         guard hid.frame(source, magnitude: curve.goal, verify: true) != nil,
-              let release = hid.editingRelease(end, to: copysign(min(32000, releaseSpeed), speed)) else { return false }
+              let release = hid.editingRelease(end, to: speed) else { return false }
         release.setIntegerValueField(.eventSourceUserData, value: HIDAccess.tag)
         startLanding(source: source, release: release, path: curve, screen: screen, layout: layout)
+        landing?.lastDragProgress = abs(raw)
         return true
     }
 
@@ -219,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var fromShortcut = false
     /// Where our own switches left a display. SkyLight reports the old Space
     /// until the Dock finishes (~0.3–0.7 s), so chained switches use this.
-    private var predicted: (display: String?, layout: SpaceLayout, until: CFTimeInterval)?
+    private var predicted: SpacePrediction?
     private static let predictionLifetime = 1.0
     private var queueTimer: Timer?
     /// When we last posted a swipe start; its echo comes back within a few ms.
@@ -401,7 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 step: target?.layout.step ?? 1, location: location)
         deliverMouseSwipe(began, at: location)
         // Already read, so the release needs no second WindowServer trip.
-        if trackingPhysicalSwipe { gestureTarget = target }
+        // A new drag can interrupt a landing. Its predicted destination takes
+        // precedence over the pre-interruption SkyLight read above.
+        if trackingPhysicalSwipe && gestureTarget == nil { gestureTarget = target }
     }
 
     private func mouseFrame(_ swipe: MouseSwipe) -> CGEvent? {
@@ -720,10 +723,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Once the Dock is done, compares the Space it settled on with ours,
     /// and trusts SkyLight again if they differ.
     private func checkSettled(on screen: NSScreen) {
-        guard let expected = predictedLayout(for: screen)?.index, let display = screen.displayUUID else { return }
+        guard let prediction = predicted, let expected = predictedLayout(for: screen)?.index,
+              let display = screen.displayUUID else { return }
         let timer = Timer(timeInterval: 0.9, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.landing == nil, let actual = self.spaces?.read(display: display) else { return }
+                guard let self, self.landing == nil, self.predicted?.until == prediction.until,
+                      let actual = self.spaces?.read(display: display) else { return }
                 self.logger.notice("Settled on Space \(actual.index + 1, privacy: .public) of \(actual.count, privacy: .public), expected \(expected + 1, privacy: .public)")
                 if actual.index != expected { self.predicted = nil }
             }
@@ -741,6 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         send(frame, at: landing.location)
+        if landing.lastDragProgress != nil { self.landing?.lastDragProgress = value }
         if elapsed >= landing.path.duration { complete() }
     }
 
@@ -770,15 +776,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.landing = nil
         pendingSteps = 0
         stopAnimation()
-        let index = landing.returning ? landing.layout.index : landing.layout.index + landing.direction
-        predicted = (landing.screen.displayUUID, SpaceLayout(count: landing.layout.count, index: index),
-                     CACurrentMediaTime() + Self.predictionLifetime)
+        predicted = SpacePrediction(display: landing.screen.displayUUID, from: landing.layout,
+                                    direction: landing.direction, returning: landing.returning,
+                                    until: CACurrentMediaTime() + Self.predictionLifetime)
+        var end = landing.end
+        // The saved release still describes finger lift. Keep the next swipe
+        // continuous with what the Dock actually saw, even on a delayed tick.
+        if let progress = landing.lastDragProgress, let hid,
+           let speed = hid.velocity(in: end) {
+            let adjusted = handoffSpeed(speed, progress: progress, step: landing.layout.step)
+            let position = (raw: copysign(progress, landing.source.raw),
+                            logical: copysign(progress, landing.source.logical))
+            if let revised = hid.editingRelease(end, to: adjusted, progress: position) {
+                revised.setIntegerValueField(.eventSourceUserData, value: HIDAccess.tag)
+                end = revised
+                logger.notice("Drag release at \(progress / landing.layout.step, privacy: .public), speed \(adjusted, privacy: .public)")
+            } else {
+                logger.notice("Drag release verification failed; using measured lift speed")
+            }
+        }
         if let proxy {
-            landing.end.timestamp = DispatchTime.now().uptimeNanoseconds
-            landing.end.location = landing.location
-            landing.end.tapPostEvent(proxy)
+            end.timestamp = DispatchTime.now().uptimeNanoseconds
+            end.location = landing.location
+            end.tapPostEvent(proxy)
         } else {
-            send(landing.end, at: landing.location)
+            send(end, at: landing.location)
         }
     }
 
@@ -1011,21 +1033,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func trackSwipe(_ event: CGEvent, proxy: CGEventTapProxy?, synthetic: Bool = false) -> SwipeResult {
         let phase = event.getIntegerValueField(DockSwipe.phase)
         if phase == DockSwipe.began {
+            // finish posts the previous release before this begin and records its destination.
+            let interrupted = landing != nil
+            let horizontal = DockSwipe.isHorizontal(event)
             finish(proxy: proxy)
-            // This swipe may switch Spaces too; SkyLight is the reference again.
-            predicted = nil
-            trackingPhysicalSwipe = DockSwipe.isHorizontal(event)
+            trackingPhysicalSwipe = horizontal
             gestureBeganAt = event.timestamp
             fingerSample = nil
             gestureTarget = nil
-            gestureBeganWhileSettling = CACurrentMediaTime() < settlingUntil
-            // Read after this callback returns, while the finger is still moving.
-            if trackingPhysicalSwipe && targetVelocity < 0 && !gestureBeganWhileSettling {
-                Task { @MainActor [weak self] in
-                    guard let self, self.trackingPhysicalSwipe, self.gestureTarget == nil else { return }
-                    self.gestureTarget = self.readTarget()
+            needsNativeRelease = false
+            if trackingPhysicalSwipe && targetVelocity < 0 {
+                let now = CACurrentMediaTime()
+                if interrupted || now < settlingUntil {
+                    if let screen = NSScreen.underPointer,
+                       let layout = predicted?.continuation(on: screen.displayUUID, now: now) {
+                        gestureTarget = (layout, screen)
+                    } else {
+                        needsNativeRelease = true
+                    }
+                } else if !synthetic {
+                    // Read off the tap callback, and never overwrite a newer swipe.
+                    let began = gestureBeganAt
+                    Task { @MainActor [weak self] in
+                        guard let self, self.trackingPhysicalSwipe, self.gestureBeganAt == began,
+                              self.gestureTarget == nil else { return }
+                        self.gestureTarget = self.readTarget()
+                    }
                 }
             }
+            // The new gesture may move again. Only its own finish can predict that result.
+            predicted = nil
         }
         // Posted progress and release frames have no begin. Some versions of
         // Quartz strip eventSourceUserData on these private events.
@@ -1055,9 +1092,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard speed.isFinite, abs(speed) >= 0.35 else { return .pass }
         if targetVelocity < 0 {
-            if gestureBeganWhileSettling {
+            if needsNativeRelease {
                 pending = (start, false)
-                logger.notice("Kept native release: swipe began while the screen was still moving")
+                logger.notice("Kept native release: no reliable destination while settling")
                 return .pass
             }
             if let sample, event.timestamp >= sample.timestamp, event.timestamp - sample.timestamp < 120_000_000,

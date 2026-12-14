@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11
+
+- Rapid trackpad swipes and mouse drags keep using your animation when Space Glide knows where the previous switch will land on the same display.
+- Rapid swipes release from the last animated position and shed momentum near the destination to reduce snapping and overshoot at the first and last Spaces.
+
 ## 0.9
 
 - Works with multiple monitors. Each display has its own Spaces, and Space Glide now finishes swipes on the display under the pointer instead of giving up.

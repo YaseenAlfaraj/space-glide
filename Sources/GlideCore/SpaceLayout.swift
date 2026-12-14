@@ -51,6 +51,26 @@ package struct SpaceLayout: Equatable {
     }
 }
 
+/// The destination of a release Space Glide just posted, before the system layout catches up.
+package struct SpacePrediction {
+    package let display: String?
+    package let layout: SpaceLayout
+    package let until: TimeInterval
+
+    package init?(display: String?, from origin: SpaceLayout, direction: Int, returning: Bool, until: TimeInterval) {
+        guard let index = returning ? origin.index : origin.neighbor(direction) else { return nil }
+        self.display = display
+        layout = SpaceLayout(count: origin.count, index: index)
+        self.until = until
+    }
+
+    /// A physical gesture may inherit a destination only on a positively identified display.
+    package func continuation(on screen: String?, now: TimeInterval) -> SpaceLayout? {
+        guard let screen, screen == display, now < until else { return nil }
+        return layout
+    }
+}
+
 /// What a Space-switch press does while a switch is animating.
 package enum SwitchQueue {
     package enum Turn: Equatable { case none, back, onAgain }

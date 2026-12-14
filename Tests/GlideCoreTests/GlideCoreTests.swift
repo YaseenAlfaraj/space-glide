@@ -184,6 +184,65 @@ import Testing
     }
 }
 
+@Suite struct SwipeContinuationTests {
+    @Test func interruptionPreservesEarlyCommitAndSoftensBothDirections() {
+        for step in [2.0, 1.5, 4.0 / 3.0] {
+            for speed in [-7.9, 7.9] {
+                #expect(handoffSpeed(speed, progress: step * 0.5, step: step) == speed)
+                var previous = abs(speed)
+                for i in 0...1000 {
+                    let current = handoffSpeed(speed, progress: step * Double(i) / 1000, step: step)
+                    #expect(abs(current) <= previous)
+                    #expect(current * speed >= 0)
+                    previous = abs(current)
+                }
+                #expect(abs(handoffSpeed(speed, progress: step * 0.999, step: step)) < 0.001)
+            }
+        }
+    }
+
+    @Test func nearCompleteDragsNeverFlingPastTheEdge() {
+        for count in [2, 3, 4, 10] {
+            let step = SpaceLayout(count: count, index: 0).step
+            for speed in [-6000.0, -22.98, 7.94, 6000.0] {
+                for fraction in [0.91, 0.946599, 0.982644, 0.999, 1.0] {
+                    #expect(handoffSpeed(speed, progress: fraction * step, step: step) == 0)
+                }
+                let early = handoffSpeed(speed, progress: 0.25 * step, step: step)
+                #expect(abs(early) <= AdaptiveTiming.fastestSpeed)
+                #expect(early * speed > 0)
+            }
+        }
+    }
+
+    @Test func rapidSwipesAdvanceAndReverseBeforeSystemLayoutUpdates() throws {
+        var layout = SpaceLayout(count: 4, index: 0)
+        for (direction, expected) in [(1, 1), (1, 2), (1, 3), (-1, 2), (-1, 1), (-1, 0)] {
+            let result = SpacePrediction(display: "A", from: layout, direction: direction, returning: false, until: 1)
+            layout = try #require(result?.continuation(on: "A", now: 0.2))
+            #expect(layout.index == expected)
+            #expect(layout.canFinish(0.2) == (expected < 3))
+            #expect(layout.canFinish(-0.2) == (expected > 0))
+        }
+    }
+
+    @Test func interruptedReturnStaysAtOrigin() {
+        let origin = SpaceLayout(count: 3, index: 1)
+        let result = SpacePrediction(display: "A", from: origin, direction: 1, returning: true, until: 1)
+        #expect(result?.continuation(on: "A", now: 0.1) == origin)
+    }
+
+    @Test func rejectsExpiredUnknownAndOtherDisplays() {
+        let origin = SpaceLayout(count: 3, index: 0)
+        let result = SpacePrediction(display: "A", from: origin, direction: 1, returning: false, until: 1)
+        #expect(result?.continuation(on: "A", now: 1) == nil)
+        #expect(result?.continuation(on: "B", now: 0.2) == nil)
+        let unknown = SpacePrediction(display: nil, from: origin, direction: 1, returning: false, until: 1)
+        #expect(unknown?.continuation(on: nil, now: 0.2) == nil)
+        #expect(SpacePrediction(display: "A", from: origin, direction: -1, returning: false, until: 1) == nil)
+    }
+}
+
 @Suite struct LayoutTests {
     @Test func stepMatchesDockUnits() {
         #expect(SpaceLayout(count: 4, index: 0).step == 4.0 / 3.0)

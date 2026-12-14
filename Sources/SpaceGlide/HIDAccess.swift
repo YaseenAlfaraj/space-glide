@@ -59,7 +59,8 @@ struct HIDAccess {
 
     // Round-trip through Quartz before returning the edit. A read from the
     // in-memory HID object alone cannot detect dropped data on serialization.
-    func editingRelease(_ event: CGEvent, to newSpeed: Double) -> CGEvent? {
+    func editingRelease(_ event: CGEvent, to newSpeed: Double,
+                        progress: (raw: Double, logical: Double)? = nil) -> CGEvent? {
         guard DockSwipe.isHorizontal(event),
               event.getIntegerValueField(DockSwipe.phase) == DockSwipe.ended,
               let payload = copy(event)?.takeRetainedValue(),
@@ -71,12 +72,21 @@ struct HIDAccess {
         if legacy.isFinite && legacy != 0 {
             revised.setDoubleValueField(DockSwipe.velocityX, value: copysign(abs(newSpeed), legacy))
         }
+        if let progress {
+            guard kind(updated) == Self.dockSwipeKind else { return nil }
+            setFloat(updated, Self.progress, progress.raw)
+            revised.setDoubleValueField(DockSwipe.progress, value: progress.logical)
+        }
         setFloat(record, Self.velocityX, newSpeed)
         set(revised, updated)
         guard let bytes = revised.data, let check = CGEvent(withDataAllocator: nil, data: bytes),
               DockSwipe.isHorizontal(check),
               check.getIntegerValueField(DockSwipe.phase) == DockSwipe.ended,
               let decoded = velocity(in: check), abs(decoded - Double(Float(newSpeed))) < 0.001 else { return nil }
+        if let progress {
+            guard let raw = progressOf(check), abs(raw - progress.raw) < 0.00003,
+                  abs(check.getDoubleValueField(DockSwipe.progress) - progress.logical) < 0.00003 else { return nil }
+        }
         return revised
     }
 
