@@ -676,14 +676,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let current = landing.path.at(elapsed)
         let velocity = (current - landing.path.at(elapsed + 0.004)) / 0.004 / step
         let sign = Double(-landing.direction)
+        let steps = abs(pendingSteps)
+        // A terminal reversal is already at its destination. Extra speed can cause edge bounce.
+        let speed = steps == 1 ? 0 : Self.releaseSpeed(landing.layout)
         guard let source = hid.source(from: templates.changed, direction: sign, flip: templates.flip),
               let release = hid.syntheticRelease(templates.ended, direction: sign, flip: templates.flip,
-                                                 progress: step * 0.999, speed: Self.releaseSpeed(landing.layout)) else {
+                                                 progress: step * 0.999, speed: speed) else {
             logger.notice("Momentum back: release model rejected")
             return
         }
         let style = quickStyle()
-        let steps = abs(pendingSteps)
         let move = MomentumPath(start: -current / step, velocity: velocity, target: Double(steps),
                                 seconds: style.seconds, appleStyle: style.appleStyle, custom: style.custom)
         let path = SegmentPath(move: move, offset: 0, segment: 0, step: step)
