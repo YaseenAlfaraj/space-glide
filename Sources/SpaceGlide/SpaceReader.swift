@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import GlideCore
 
 // Resolve SkyLight once. Reading the layout is a WindowServer round trip,
@@ -15,14 +15,25 @@ struct SpaceReader {
         spaces = unsafeBitCast(copySpaces, to: (@convention(c) (Int32) -> Unmanaged<CFArray>?).self)
     }
 
-    // Only handle a single display with a known neighbor. A stale layout,
-    // a display change or a boundary gesture should leave control with Dock.
-    func read() -> SpaceLayout? {
-        guard let screens = spaces(connection())?.takeRetainedValue() as? [[String: Any]], screens.count == 1,
-              let entries = screens[0]["Spaces"] as? [[String: Any]], entries.count > 1,
-              let active = screens[0]["Current Space"] as? [String: Any],
-              let id = active["ManagedSpaceID"] as? NSNumber,
-              let index = entries.firstIndex(where: { ($0["ManagedSpaceID"] as? NSNumber) == id }) else { return nil }
-        return SpaceLayout(count: entries.count, index: index)
+    /// The Spaces of one display, identified by its UUID. A stale layout or
+    /// an unknown display returns nil, which leaves the swipe with the Dock.
+    func read(display: String?) -> SpaceLayout? {
+        guard let displays = spaces(connection())?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        return SpaceLayout.from(displays: displays, display: display)
+    }
+}
+
+extension NSScreen {
+    /// The UUID SkyLight uses as "Display Identifier" for this screen.
+    var displayUUID: String? {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+
+    /// A trackpad swipe switches Spaces on the display under the pointer.
+    @MainActor static var underPointer: NSScreen? {
+        let point = NSEvent.mouseLocation
+        return screens.first(where: { NSMouseInRect(point, $0.frame, false) }) ?? main
     }
 }

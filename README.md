@@ -13,7 +13,8 @@ When you lift your fingers mid-swipe, macOS plays its own spring animation to fi
 - **Fixed finishes.** Smooth, Quick and Short presets.
 - **Release speed.** Instead of animating, rewrites the velocity macOS sees when you let go.
 - **Measurements.** The menu shows how long the Space change took, with and without the boost.
-- **Safe fallbacks.** Multiple displays with separate Spaces, swipes at the first or last Space, and unexpected events are all left to macOS.
+- **Multiple monitors.** Finishes the swipe on the display under the pointer, using that display's own Spaces.
+- **Safe fallbacks.** Swipes at the first or last Space, displays with a single Space, and unexpected events are all left to macOS.
 
 ## Requirements
 

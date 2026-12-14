@@ -10,9 +10,9 @@ build:
 debug:
 	CONFIG=debug scripts/build.sh
 
-# Quit any running copy, rebuild and launch.
+# Quit every running copy, rebuild and launch.
 run: build
-	-osascript -e 'quit app id "$(BUNDLE_ID)"' 2>/dev/null
+	-pkill -x SpaceGlide; sleep 0.5
 	open "$(APP)"
 
 # Confirm the private gesture and Space APIs resolve on this macOS build.
@@ -23,7 +23,7 @@ test:
 	xcrun swift test --scratch-path $(SCRATCH)
 
 install: build
-	-osascript -e 'quit app id "$(BUNDLE_ID)"' 2>/dev/null
+	-pkill -x SpaceGlide; sleep 0.5
 	mkdir -p ~/Applications
 	rm -rf ~/Applications/"Space Glide.app"
 	ditto "$(APP)" ~/Applications/"Space Glide.app"

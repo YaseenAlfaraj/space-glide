@@ -18,7 +18,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let spaces = SpaceReader()
     // Read when a swipe begins. The active Space cannot change until release,
     // so this matches a read at release without the WindowServer round trip.
-    private var gestureLayout: SpaceLayout?
+    private var gestureTarget: (layout: SpaceLayout, screen: NSScreen)?
+    // SkyLight reports the old Space until the Dock finishes switching, so
+    // the layout (and with it the first/last Space check) is stale until then.
+    // Swipes that begin before this time are left to the Dock, which knows.
+    private var settlingUntil: CFTimeInterval = 0
+    private var gestureBeganWhileSettling = false
+    private static let nativeSettleTime = 0.7
+    private static let landingSettleMargin = 0.25
+
+    /// The display being swiped (the one under the pointer) and its Spaces.
+    private func readTarget() -> (layout: SpaceLayout, screen: NSScreen)? {
+        guard let screen = NSScreen.underPointer,
+              let layout = spaces?.read(display: screen.displayUUID) else { return nil }
+        return (layout, screen)
+    }
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
     private let status = NSMenuItem()
@@ -141,6 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func spaceChanged() {
+        // The switch is done, so the next layout read is current.
+        settlingUntil = 0
         guard let pending else { return }
         self.pending = nil
         let elapsed = pending.start.duration(to: .now)
@@ -155,14 +171,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func beginLanding(end: CGEvent, sample: CGEvent, speed: Double, ms: Int) -> Bool {
         // Fall back to a direct read only if the begin-time read has not run yet.
-        guard let hid, let screen = NSScreen.main, let layout = gestureLayout ?? spaces?.read(),
+        guard let hid, let target = gestureTarget ?? readTarget(),
               let source = hid.frameSource(sample) else {
             logger.notice("No supported layout or progress record")
             return false
         }
+        let (layout, screen) = target
         let raw = source.raw
         let logical = source.logical
-        logger.notice("Progress \(logical, privacy: .public), raw \(raw, privacy: .public), speed \(speed, privacy: .public), spaces \(layout.count, privacy: .public), index \(layout.index, privacy: .public)")
+        logger.notice("Progress \(logical, privacy: .public), raw \(raw, privacy: .public), speed \(speed, privacy: .public), spaces \(layout.count, privacy: .public), index \(layout.index, privacy: .public), display \(screen.localizedName, privacy: .public)")
         guard layout.canFinish(logical), raw * speed > 0 else { return false }
         let releaseSpeed = Double(layout.count) * (targetVelocity == Self.smoothFinish ? 8 : 1500)
         let curve = Curve(start: raw, distance: layout.step, speed: speed, seconds: Double(ms) / 1000, appleStyle: targetVelocity == Self.appleMode && shape == .apple,
@@ -172,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let release = hid.editingRelease(end, to: copysign(min(32000, releaseSpeed), speed)) else { return false }
         release.setIntegerValueField(.eventSourceUserData, value: HIDAccess.tag)
         landing = Landing(source: source, end: release, start: CACurrentMediaTime(), curve: curve)
+        settlingUntil = CACurrentMediaTime() + curve.duration + Self.landingSettleMargin
         let link = screen.displayLink(target: self, selector: #selector(tick(_:)))
         let rate = Float(max(30, min(120, screen.maximumFramesPerSecond)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, rate), maximum: rate, preferred: rate)
@@ -394,12 +412,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             finish(proxy: proxy)
             trackingPhysicalSwipe = DockSwipe.isHorizontal(event)
             fingerSample = nil
-            gestureLayout = nil
+            gestureTarget = nil
+            gestureBeganWhileSettling = CACurrentMediaTime() < settlingUntil
             // Read after this callback returns, while the finger is still moving.
-            if trackingPhysicalSwipe && targetVelocity < 0 {
+            if trackingPhysicalSwipe && targetVelocity < 0 && !gestureBeganWhileSettling {
                 Task { @MainActor [weak self] in
                     guard let self, self.trackingPhysicalSwipe else { return }
-                    self.gestureLayout = self.spaces?.read()
+                    self.gestureTarget = self.readTarget()
                 }
             }
         }
@@ -407,7 +426,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Quartz strip eventSourceUserData on these private events.
         guard trackingPhysicalSwipe else { return original }
         guard DockSwipe.isHorizontal(event) else { return original }
-        if phase == DockSwipe.ended || phase == DockSwipe.cancelled { trackingPhysicalSwipe = false }
+        if phase == DockSwipe.ended || phase == DockSwipe.cancelled {
+            trackingPhysicalSwipe = false
+            settlingUntil = CACurrentMediaTime() + Self.nativeSettleTime
+        }
         pending = nil
         activationStart = nil
         let sample = fingerSample
@@ -428,6 +450,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard speed.isFinite, abs(speed) >= 0.35 else { return original }
         if targetVelocity < 0 {
+            if gestureBeganWhileSettling {
+                pending = (start, false)
+                logger.notice("Kept native release: swipe began while the screen was still moving")
+                return original
+            }
             if let sample, event.timestamp >= sample.timestamp, event.timestamp - sample.timestamp < 120_000_000,
                beginLanding(end: event, sample: sample, speed: speed, ms: targetVelocity == Self.appleMode ? appleDuration : -targetVelocity) {
                 edits += 1

@@ -13,7 +13,10 @@ if CommandLine.arguments.contains("--check") {
         exit(1)
     }
     print("Space Glide \(AppInfo.version)")
-    print("Space count", spaces.read()?.count as Any)
+    for screen in NSScreen.screens {
+        let layout = spaces.read(display: screen.displayUUID)
+        print("\(screen.localizedName): \(layout.map { "\($0.count) Spaces, active \($0.index + 1)" } ?? "unsupported")")
+    }
     print("Gesture entry points resolved.")
 } else {
     let app = NSApplication.shared

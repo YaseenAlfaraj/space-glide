@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import GlideCore
 
@@ -25,6 +26,38 @@ import Testing
         #expect(!SpaceLayout(count: 4, index: 3).canFinish(0.5))
         #expect(SpaceLayout(count: 4, index: 1).canFinish(0.5))
         #expect(SpaceLayout(count: 4, index: 1).canFinish(-0.5))
+    }
+
+    static func display(_ id: String, spaces: [Int], current: Int) -> [String: Any] {
+        ["Display Identifier": id,
+         "Spaces": spaces.map { ["ManagedSpaceID": NSNumber(value: $0)] },
+         "Current Space": ["ManagedSpaceID": NSNumber(value: current)]]
+    }
+
+    @Test func singleEntryIsUsedForAnyDisplay() {
+        let displays = [Self.display("Main", spaces: [1, 2, 3], current: 2)]
+        #expect(SpaceLayout.from(displays: displays, display: "ANY-UUID") == SpaceLayout(count: 3, index: 1))
+        #expect(SpaceLayout.from(displays: displays, display: nil) == SpaceLayout(count: 3, index: 1))
+    }
+
+    @Test func picksTheSwipedDisplay() {
+        let displays = [
+            Self.display("37D8832A-AAAA", spaces: [1, 7], current: 1),
+            Self.display("a7fef19d-bbbb", spaces: [50, 51, 52], current: 52),
+            Self.display("883F0730-CCCC", spaces: [77], current: 77),
+        ]
+        #expect(SpaceLayout.from(displays: displays, display: "37D8832A-AAAA") == SpaceLayout(count: 2, index: 0))
+        // UUID case differs between APIs.
+        #expect(SpaceLayout.from(displays: displays, display: "A7FEF19D-BBBB") == SpaceLayout(count: 3, index: 2))
+        // One Space: nowhere to land.
+        #expect(SpaceLayout.from(displays: displays, display: "883F0730-CCCC") == nil)
+        #expect(SpaceLayout.from(displays: displays, display: "UNKNOWN") == nil)
+        #expect(SpaceLayout.from(displays: displays, display: nil) == nil)
+    }
+
+    @Test func unknownActiveSpaceIsRefused() {
+        let displays = [Self.display("Main", spaces: [1, 2], current: 9)]
+        #expect(SpaceLayout.from(displays: displays, display: nil) == nil)
     }
 
     @Test func refusesTinyOrFinishedProgress() {
