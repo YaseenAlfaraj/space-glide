@@ -2,7 +2,7 @@ APP := build/Space Glide.app
 BUNDLE_ID := local.spaceglide.editor
 SCRATCH := .build.nosync
 
-.PHONY: build debug run check test install clean cert logs
+.PHONY: build debug run check test install clean cert logs dmg
 
 build:
 	scripts/build.sh
@@ -28,6 +28,10 @@ install: build
 	rm -rf ~/Applications/"Space Glide.app"
 	ditto "$(APP)" ~/Applications/"Space Glide.app"
 	@echo "Installed to ~/Applications/Space Glide.app"
+
+# Build build/Space-Glide-<version>.dmg for a GitHub release.
+dmg:
+	scripts/make-dmg.sh
 
 cert:
 	scripts/make-signing-cert.sh

@@ -6,6 +6,7 @@ macOS menu bar app that finishes trackpad Space swipes on a custom curve. Swift 
 
 - `make test`: unit tests (GlideCore only). Run after any change to curve or layout math.
 - `make build`: release build and sign into `build/Space Glide.app`.
+- `make dmg`: build `build/Space-Glide-<version>.dmg`. Releases: upload it with `gh release create vX.Y`, then update `version` and `sha256` in `Casks/space-glide.rb` of the `YaseenAlfaraj/homebrew-tap` repo. Always build releases on this Mac: the "Space Glide Local Signing" cert keeps users' Accessibility permission across updates.
 - `make check`: run the built binary with `--check` (private APIs resolve, Space count).
 - `make run`: rebuild and relaunch. This quits the user's running copy, so ask first.
 - Use `xcrun swift …`, not bare `swift`: a swiftly toolchain earlier in PATH fails with this SDK.

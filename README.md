@@ -21,13 +21,25 @@ When you lift your fingers mid-swipe, macOS plays its own spring animation to fi
 - **Multiple monitors.** Finishes the swipe on the display under the pointer, using that display's own Spaces.
 - **Safe fallbacks.** Swipes at the first or last Space, displays with a single Space, and unexpected events are all left to macOS.
 
+## Install
+
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask yaseenalfaraj/tap/space-glide
+```
+
+Or download the DMG from [Releases](https://github.com/YaseenAlfaraj/space-glide/releases) and drag Space Glide to Applications. The app isn't notarized by Apple, so the first time you open it macOS blocks it: go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+Then open **Glide → Settings…**, go to **Status**, click **Open Accessibility Settings** and turn on Space Glide.
+
 ## Requirements
 
 - macOS 27 or later
 - A trackpad (or Magic Trackpad) with the horizontal Spaces swipe turned on
 - Xcode 27 command line tools to build
 
-## Build and run
+## Build from source
 
 ```bash
 make cert   # one time: creates a local signing certificate (see below)
@@ -42,6 +54,7 @@ Then open **Glide → Settings…**, go to **Status**, click **Open Accessibilit
 | `make run`     | Builds, quits the running copy, launches the new one      |
 | `make test`    | Runs the unit tests for the curve and layout math         |
 | `make check`   | Confirms the private APIs resolve on this macOS build     |
+| `make dmg`     | Builds `build/Space-Glide-<version>.dmg` for a release    |
 | `make install` | Copies the app to `~/Applications`                        |
 | `make logs`    | Streams the app's timing log                              |
 | `make clean`   | Removes build products                                    |
