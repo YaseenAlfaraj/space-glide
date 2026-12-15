@@ -23,10 +23,10 @@ When you lift your fingers mid-swipe, macOS plays its own spring animation to fi
 
 ## Install
 
-With [Homebrew](https://brew.sh):
+With [Homebrew](https://brew.sh) (newer Homebrew asks you to trust a tap before installing from it):
 
 ```bash
-brew install --cask yaseenalfaraj/tap/space-glide
+brew tap yaseenalfaraj/tap && brew trust --cask yaseenalfaraj/tap/space-glide && brew install --cask space-glide
 ```
 
 Or download the DMG from [Releases](https://github.com/YaseenAlfaraj/space-glide/releases) and drag Space Glide to Applications. The app isn't notarized by Apple, so the first time you open it macOS blocks it: go to **System Settings → Privacy & Security** and click **Open Anyway**.
