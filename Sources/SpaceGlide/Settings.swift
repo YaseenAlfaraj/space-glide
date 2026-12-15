@@ -23,12 +23,21 @@ final class GlideSettings {
     /// the keyboard only while one exists.
     @ObservationIgnored var onShortcutsChange: (() -> Void)?
 
+    @ObservationIgnored var onIndicatorChange: (() -> Void)?
+    var showSpaceIndicator: Bool {
+        didSet {
+            defaults.set(showSpaceIndicator, forKey: "showSpaceIndicator")
+            onIndicatorChange?()
+        }
+    }
     var enabled: Bool { didSet { defaults.set(enabled, forKey: "enabled"); onBehaviorChange?() } }
     var mode: Int { didSet { defaults.set(mode, forKey: "mode"); onBehaviorChange?() } }
     var durationMS: Int { didSet { defaults.set(durationMS, forKey: "durationMS") } }
     var shape: CurveShape { didSet { defaults.set(shape.rawValue, forKey: "shape") } }
     var curve: Bezier { didSet { defaults.set(curve.values, forKey: "points") } }
     var matchSwipeSpeed: Bool { didSet { defaults.set(matchSwipeSpeed, forKey: "matchSwipeSpeed") } }
+    /// Slower swipes start their landing as if released at this speed (Dock units, 0 is off).
+    var minimumSpeed: Double { didSet { defaults.set(minimumSpeed, forKey: "minimumSpeed") } }
     var mouseMode: MouseMode { didSet { defaults.set(mouseMode.rawValue, forKey: "mouseMode") } }
     var dragButton: Int { didSet { defaults.set(dragButton, forKey: "dragButton") } }
     var dragDistance: Double { didSet { defaults.set(dragDistance, forKey: "dragDistance") } }
@@ -53,6 +62,7 @@ final class GlideSettings {
     init() {
         let d = UserDefaults.standard
         let savedMode = d.object(forKey: "mode") as? Int ?? Self.appleMode
+        showSpaceIndicator = d.object(forKey: "showSpaceIndicator") as? Bool ?? true
         enabled = d.object(forKey: "enabled") as? Bool ?? (savedMode != 0)
         mode = savedMode == 0 ? Self.appleMode : savedMode
         let legacy = d.persistentDomain(forName: "local.spaceglide.tunable")?["durationMS"] as? Int
@@ -60,6 +70,9 @@ final class GlideSettings {
         shape = CurveShape(rawValue: d.integer(forKey: "shape")) ?? .apple
         curve = Bezier(d.array(forKey: "points") as? [Double] ?? [])
         matchSwipeSpeed = d.object(forKey: "matchSwipeSpeed") as? Bool ?? true
+        let range = AdaptiveTiming.minimumSpeedRange
+        minimumSpeed = min(range.upperBound, max(range.lowerBound,
+            d.object(forKey: "minimumSpeed") as? Double ?? AdaptiveTiming.minimumSpeed))
         mouseMode = MouseMode(rawValue: d.string(forKey: "mouseMode") ?? "")
             ?? (d.bool(forKey: "mouseButtons") ? .click : .off)
         dragButton = d.object(forKey: "dragButton") as? Int ?? 1

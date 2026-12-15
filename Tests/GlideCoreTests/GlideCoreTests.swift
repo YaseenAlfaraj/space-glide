@@ -511,3 +511,32 @@ import Testing
         #expect(path.at(path.duration / 2) <= 0)
     }
 }
+
+@Suite struct SpaceIndicatorTests {
+    @Test func followsFingerAndReversals() {
+        let layout = SpaceLayout(count: 5, index: 2)
+        #expect(layout.position(at: layout.step / 4) == 2.25)
+        #expect(layout.position(at: -layout.step / 2) == 1.5)
+        #expect(layout.position(at: 0) == 2)
+        #expect(layout.position(at: .nan) == 2)
+    }
+
+    @Test func respectsEdgesAndSegmentBoundaries() {
+        #expect(SpaceLayout(count: 3, index: 0).position(at: -1) == 0)
+        #expect(SpaceLayout(count: 3, index: 2).position(at: 1) == 2)
+        #expect(SpaceLayout(count: 6, index: 1).position(at: 10) == 2)
+        #expect(SpaceLayout(count: 1, index: 0).position(at: 1) == 0)
+    }
+}
+
+@Suite struct MinimumSpeedTests {
+    @Test func slowSwipesStartAtTheMinimum() {
+        let min = AdaptiveTiming.minimumSpeed
+        #expect(AdaptiveTiming.floored(0.5) == min)
+        #expect(AdaptiveTiming.floored(-0.5) == -min)
+        #expect(AdaptiveTiming.floored(5) == 5)
+        #expect(AdaptiveTiming.effectiveSpeed(0.5, gestureSeconds: 0.4) == min)
+        #expect(AdaptiveTiming.floored(0.5, minimum: 0) == 0.5)
+        #expect(AdaptiveTiming.effectiveSpeed(-0.5, gestureSeconds: 0.4, minimum: 3) == -3)
+    }
+}

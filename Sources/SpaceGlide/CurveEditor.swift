@@ -21,7 +21,12 @@ final class CurveGraph: NSView {
     private func anchor(_ i: Int) -> CGPoint { point(controls.values[i], controls.values[i+1]) }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.controlBackgroundColor.setFill()
+        let sky = NSColor(srgbRed: 0.08, green: 0.10, blue: 0.22, alpha: 1)
+        let grid = NSColor.white.withAlphaComponent(0.15)
+        let mint = NSColor(srgbRed: 0.40, green: 0.96, blue: 0.84, alpha: 1)
+        let start = NSColor.systemCyan
+        let end = NSColor.systemOrange
+        sky.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
         func line(_ a: CGPoint, _ b: CGPoint, _ color: NSColor, _ width: CGFloat = 1) {
             let path = NSBezierPath()
@@ -37,14 +42,14 @@ final class CurveGraph: NSView {
         }
         for i in 0...4 {
             let v = Double(i)/4
-            line(point(0,v), point(1,v), .separatorColor)
-            line(point(v,0), point(v,1), .separatorColor)
+            line(point(0,v), point(1,v), grid)
+            line(point(v,0), point(v,1), grid)
         }
         let model = DockSpring(initialSlope: 1.5 * Double(milliseconds)/1000)
         func value(_ t: Double) -> Double { apple ? model.progress(t) : controls.progress(t) }
         if !apple {
-            line(point(0,0), anchor(0), .systemBlue, 1.5)
-            line(point(1,1), anchor(2), .systemOrange, 1.5)
+            line(point(0,0), anchor(0), start, 1.5)
+            line(point(1,1), anchor(2), end, 1.5)
         }
         let path = NSBezierPath()
         path.move(to: point(0,0))
@@ -53,20 +58,26 @@ final class CurveGraph: NSView {
             path.line(to: point(t,value(t)))
         }
         path.lineWidth = 3
-        NSColor.labelColor.setStroke()
+        let area = NSBezierPath()
+        area.append(path)
+        area.line(to: point(1,0))
+        area.close()
+        mint.withAlphaComponent(0.08).setFill()
+        area.fill()
+        mint.setStroke()
         path.stroke()
         for i in [0,2] where !apple {
-            dot(anchor(i), .controlBackgroundColor, 9)
-            dot(anchor(i), i == 0 ? .systemBlue : .systemOrange, 7)
+            dot(anchor(i), sky, 9)
+            dot(anchor(i), i == 0 ? start : end, 7)
         }
         let p = point(playhead,value(playhead))
-        line(CGPoint(x: plot.minX, y: 24), CGPoint(x: plot.maxX, y: 24), .separatorColor, 3)
+        line(CGPoint(x: plot.minX, y: 24), CGPoint(x: plot.maxX, y: 24), grid, 3)
         let x = plot.minX + value(playhead)*plot.width
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(roundedRect: NSRect(x:x-14,y:16,width:28,height:16),xRadius:5,yRadius:5).fill()
+        line(CGPoint(x: plot.minX, y: 24), CGPoint(x: x, y: 24), mint, 2)
+        Glider.image.draw(in: CGRect(x: x-20, y: 12, width: 40, height: 24))
         if timer != nil {
-            line(point(playhead,0),p,.controlAccentColor.withAlphaComponent(0.45))
-            dot(p,.controlAccentColor,5)
+            line(point(playhead,0),p,mint.withAlphaComponent(0.6))
+            dot(p,.white,5)
         }
     }
 
@@ -88,7 +99,10 @@ final class CurveGraph: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if handle != nil { handle = nil; play() }
+        if handle != nil {
+            handle = nil
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { play() }
+        }
     }
 
     func play() {
@@ -96,8 +110,8 @@ final class CurveGraph: NSView {
         started = CACurrentMediaTime()
         playhead = 0
         let ticker = Timer(timeInterval: 1.0/120, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
             MainActor.assumeIsolated {
-                guard let self else { return }
                 self.playhead = min(1, (CACurrentMediaTime()-self.started)*1000/Double(self.milliseconds))
                 self.needsDisplay = true
                 if self.playhead >= 1 { self.timer?.invalidate(); self.timer = nil }

@@ -15,10 +15,14 @@ struct SpaceReader {
         spaces = unsafeBitCast(copySpaces, to: (@convention(c) (Int32) -> Unmanaged<CFArray>?).self)
     }
 
+    func snapshot() -> [[String: Any]]? {
+        spaces(connection())?.takeRetainedValue() as? [[String: Any]]
+    }
+
     /// The Spaces of one display, identified by its UUID. A stale layout or
     /// an unknown display returns nil, which leaves the swipe with the Dock.
     func read(display: String?) -> SpaceLayout? {
-        guard let displays = spaces(connection())?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        guard let displays = snapshot() else { return nil }
         return SpaceLayout.from(displays: displays, display: display)
     }
 }

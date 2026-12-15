@@ -16,6 +16,17 @@ package func adjustedVelocity(_ speed: Double, target: Double) -> Double? {
 package enum AdaptiveTiming {
     package static let referenceSpeed = 3.0
     package static let scaleRange = 0.55...1.35
+    /// The default slowest release a landing starts from. Slower swipes are
+    /// treated as this speed, so a lazy swipe never crawls away. 0 is off.
+    package static let minimumSpeed = 2.0
+    /// The settings slider range for the minimum speed.
+    package static let minimumSpeedRange = 0.0...referenceSpeed
+
+    /// `speed` raised to at least `minimum`, keeping its direction.
+    package static func floored(_ speed: Double, minimum: Double = minimumSpeed) -> Double {
+        guard speed.isFinite, speed != 0, minimum.isFinite else { return speed }
+        return copysign(max(abs(speed), minimum), speed)
+    }
 
     package static func duration(base: Double, speed: Double) -> Double {
         guard base.isFinite, base > 0 else { return base }
@@ -32,9 +43,10 @@ package enum AdaptiveTiming {
 
     /// The speed timing should react to. An instant gesture counts as the
     /// fastest flick, keeping its direction.
-    package static func effectiveSpeed(_ speed: Double, gestureSeconds: Double) -> Double {
+    package static func effectiveSpeed(_ speed: Double, gestureSeconds: Double,
+                                       minimum: Double = minimumSpeed) -> Double {
         guard speed.isFinite, gestureSeconds.isFinite, gestureSeconds >= 0,
-              gestureSeconds < instantGesture else { return speed }
+              gestureSeconds < instantGesture else { return floored(speed, minimum: minimum) }
         return copysign(max(abs(speed), fastestSpeed), speed)
     }
 

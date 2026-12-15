@@ -32,6 +32,36 @@ struct Landing {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hid = HIDAccess()
     private let spaces = SpaceReader()
+    private let indicator = SpaceIndicator()
+    private var indicatedProgress: Double?
+    private var lastLayouts: [String: SpaceLayout] = [:]
+
+    // Include native switches (Mission Control, system shortcuts, native
+    // finishes). Compare displays instead of assuming the pointer moved too.
+    private func refreshIndicatorLayouts(showChanges: Bool) {
+        guard settings.showSpaceIndicator, let displays = spaces?.snapshot() else { return }
+        var layouts: [String: SpaceLayout] = [:]
+        let screens = displays.count == 1 ? [NSScreen.underPointer].compactMap { $0 } : NSScreen.screens
+        for screen in screens {
+            let display = screen.displayUUID
+            guard let layout = SpaceLayout.from(displays: displays, display: display) else { continue }
+            let key = displays.count == 1 ? "shared" : display ?? ""
+            layouts[key] = layout
+            if showChanges, let previous = lastLayouts[key], previous.index != layout.index,
+               landing == nil, !trackingPhysicalSwipe {
+                indicator.update(on: screen, layout: layout)
+            }
+        }
+        lastLayouts = layouts
+    }
+
+    @objc private func resetIndicator() {
+        indicatedProgress = nil
+        indicator.hide()
+        lastLayouts.removeAll()
+        refreshIndicatorLayouts(showChanges: false)
+    }
+
     // Read when a swipe begins. The active Space cannot change until release,
     // so this matches a read at release without the WindowServer round trip.
     private var gestureTarget: (layout: SpaceLayout, screen: NSScreen)?
@@ -118,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func spaceChanged() {
+        DispatchQueue.main.async { [weak self] in self?.refreshIndicatorLayouts(showChanges: true) }
         // The switch is done, so the next layout read is current.
         settlingUntil = 0
         if queuedSteps != 0 {
@@ -154,14 +185,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let base = Double(ms) / 1000
         // Shortcut presses arrive as very short swipes; time them as fast flicks.
         let gestureSeconds = Double(end.timestamp &- gestureBeganAt) / 1e9
-        let timingSpeed = AdaptiveTiming.effectiveSpeed(speed, gestureSeconds: gestureSeconds)
+        let timingSpeed = AdaptiveTiming.effectiveSpeed(speed, gestureSeconds: gestureSeconds,
+                                                         minimum: settings.minimumSpeed)
         let seconds = matchSwipeSpeed ? AdaptiveTiming.duration(base: base, speed: timingSpeed) : base
         // Apple-style already takes off at the finger's speed; Bezier curves
         // get their takeoff reshaped to match.
         var custom = targetVelocity == Self.appleMode ? shape.bezier(savedCurve) : nil
         if matchSwipeSpeed { custom = custom?.adapted(intensity: AdaptiveTiming.intensity(speed: timingSpeed)) }
         logger.notice("Gesture \(Int(gestureSeconds * 1000), privacy: .public) ms, timing speed \(timingSpeed, privacy: .public)")
-        let curve = Curve(start: raw, distance: layout.step, speed: speed, seconds: seconds, appleStyle: targetVelocity == Self.appleMode && shape == .apple,
+        let curve = Curve(start: raw, distance: layout.step, speed: AdaptiveTiming.floored(speed, minimum: settings.minimumSpeed), seconds: seconds, appleStyle: targetVelocity == Self.appleMode && shape == .apple,
                           custom: custom)
         // Test a complete frame before deferring the physical release.
         guard hid.frame(source, magnitude: curve.goal, verify: true) != nil,
@@ -746,6 +778,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         send(frame, at: landing.location)
+        if settings.showSpaceIndicator {
+            indicator.update(on: landing.screen, layout: landing.layout, progress: Double(landing.direction) * value)
+        }
         if landing.lastDragProgress != nil { self.landing?.lastDragProgress = value }
         if elapsed >= landing.path.duration { complete() }
     }
@@ -802,6 +837,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             send(end, at: landing.location)
         }
+        if settings.showSpaceIndicator, let predicted {
+            indicator.update(on: landing.screen, layout: predicted.layout)
+        }
     }
 
     // MARK: App lifecycle and menu
@@ -827,6 +865,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if let hid { templates = GestureTemplates.load(hid: hid) }
         status.hasSwipeModel = templates != nil
+        settings.onIndicatorChange = { [weak self] in self?.resetIndicator() }
+        NotificationCenter.default.addObserver(self, selector: #selector(resetIndicator),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        resetIndicator()
         settings.onBehaviorChange = { [weak self] in
             guard let self else { return }
             finish()
@@ -1041,8 +1083,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             gestureBeganAt = event.timestamp
             fingerSample = nil
             gestureTarget = nil
+            indicatedProgress = nil
             needsNativeRelease = false
-            if trackingPhysicalSwipe && targetVelocity < 0 {
+            if trackingPhysicalSwipe && (targetVelocity < 0 || settings.showSpaceIndicator) {
                 let now = CACurrentMediaTime()
                 if interrupted || now < settlingUntil {
                     if let screen = NSScreen.underPointer,
@@ -1069,6 +1112,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard trackingPhysicalSwipe else { return .pass }
         guard DockSwipe.isHorizontal(event) else { return .pass }
         if !synthetic { recordTemplate(event, phase: phase) }
+        if settings.showSpaceIndicator, phase == DockSwipe.changed, let (layout, screen) = gestureTarget {
+            let progress = event.getDoubleValueField(DockSwipe.progress)
+            // Ignore outward rubber-banding, but follow an existing peek back to zero.
+            if indicatedProgress != nil || abs(layout.position(at: progress) - Double(layout.index)) > 0.005 {
+                indicatedProgress = progress
+                indicator.update(on: screen, layout: layout, progress: progress)
+            }
+        }
+        defer {
+            // A native finish has no display-link frames. Snap to the nearest
+            // dot until the Space notification supplies the actual destination.
+            if phase == DockSwipe.ended || phase == DockSwipe.cancelled,
+               let progress = indicatedProgress, landing == nil, let (layout, screen) = gestureTarget {
+                let index = phase == DockSwipe.cancelled ? layout.index : Int(layout.position(at: progress).rounded())
+                indicator.update(on: screen, layout: SpaceLayout(count: layout.count, index: index))
+            }
+        }
         if phase == DockSwipe.ended || phase == DockSwipe.cancelled {
             trackingPhysicalSwipe = false
             settlingUntil = CACurrentMediaTime() + Self.nativeSettleTime

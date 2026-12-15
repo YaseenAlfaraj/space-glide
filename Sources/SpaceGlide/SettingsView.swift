@@ -13,21 +13,113 @@ struct SettingsView: View {
     let status: GlideStatus
     let actions: SettingsActions
 
-    var body: some View {
-        TabView {
-            Tab("Swipe", systemImage: "hand.draw") { SwipeTab(settings: settings) }
-            Tab("Curve", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { CurveTab(settings: settings) }
-            Tab("Mouse", systemImage: "computermouse") { MouseTab(settings: settings, status: status) }
-            Tab("Keyboard", systemImage: "keyboard") { KeyboardTab(settings: settings, status: status) }
-            Tab("Status", systemImage: "gauge.with.needle") { StatusTab(settings: settings, status: status, actions: actions) }
+    enum Page: String, CaseIterable {
+        case swipe = "Swipe", curve = "Curve", mouse = "Mouse", keyboard = "Keyboard", status = "Status"
+
+        var symbol: String {
+            switch self {
+            case .swipe: "hand.draw.fill"
+            case .curve: "point.topleft.down.to.point.bottomright.curvepath"
+            case .mouse: "computermouse.fill"
+            case .keyboard: "keyboard"
+            case .status: "gauge.with.needle"
+            }
         }
-        .frame(width: 540, height: 560)
+
+        var detail: String {
+            switch self {
+            case .swipe: "Choose how your swipe lands."
+            case .curve: "Shape the journey between Spaces."
+            case .mouse: "Switch Spaces with a click or a drag."
+            case .keyboard: "Jump between Spaces with your own shortcuts."
+            case .status: "Check your connection and last landing."
+            }
+        }
+    }
+
+    @State var page = Page.swipe
+
+    var body: some View {
+        VStack(spacing: 0) {
+            FlightBanner(title: page.rawValue, detail: page.detail)
+            HStack(spacing: 4) {
+                ForEach(Page.allCases, id: \.self) { destination in
+                    Button {
+                        page = destination
+                    } label: {
+                        Label(destination.rawValue, systemImage: destination.symbol)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ChoiceStyle(selected: page == destination))
+                    .accessibilityAddTraits(page == destination ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+            Group {
+                switch page {
+                case .swipe: SwipeTab(settings: settings)
+                case .curve: CurveTab(settings: settings)
+                case .mouse: MouseTab(settings: settings, status: status)
+                case .keyboard: KeyboardTab(settings: settings, status: status)
+                case .status: StatusTab(settings: settings, status: status, actions: actions)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .fontDesign(.rounded)
+        .tint(.indigo)
+        .frame(width: 650, height: 636)
+    }
+}
+
+private struct ChoiceStyle: ButtonStyle {
+    let selected: Bool
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? Color.white : .primary)
+            .background {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(selected ? Color(red: 0.31, green: 0.28, blue: 0.77)
+                          : Color.primary.opacity(hovered && enabled ? 0.10 : 0.04))
+            }
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.5)
+            .onHover { hovered = $0 }
     }
 }
 
 // MARK: Swipe
 
-private enum Finish: Hashable { case curve, smooth, quick, short, release }
+@MainActor private enum Finish: String, CaseIterable {
+    case curve = "Your curve", smooth = "Smooth", quick = "Quick", short = "Short", release = "macOS"
+
+    var symbol: String {
+        switch self {
+        case .curve: "point.topleft.down.to.point.bottomright.curvepath"
+        case .smooth: "wind"
+        case .quick: "hare.fill"
+        case .short: "bolt.fill"
+        case .release: "speedometer"
+        }
+    }
+
+    func timing(_ duration: Int) -> String {
+        switch self {
+        case .curve: "\(duration) ms"
+        case .smooth: "\(-GlideSettings.smoothFinish) ms"
+        case .quick: "\(-GlideSettings.quickFinish) ms"
+        case .short: "\(-GlideSettings.shortFinish) ms"
+        case .release: "Faster release"
+        }
+    }
+}
 
 private struct SwipeTab: View {
     @Bindable var settings: GlideSettings
@@ -57,24 +149,43 @@ private struct SwipeTab: View {
         Binding { Double(settings.durationMS) } set: { settings.durationMS = Int(($0 / 10).rounded()) * 10 }
     }
 
+    /// The minimum speed as a percentage of a normal swipe.
+    private var minimumSpeed: Binding<Double> {
+        Binding { (settings.minimumSpeed / AdaptiveTiming.referenceSpeed * 100).rounded() }
+            set: { settings.minimumSpeed = $0 / 100 * AdaptiveTiming.referenceSpeed }
+    }
+
     var body: some View {
         Form {
             Section {
-                Toggle("Speed up Space switching", isOn: $settings.enabled)
-            } footer: {
-                Text("When off, macOS handles every swipe as usual.")
+                Toggle(isOn: $settings.enabled) {
+                    Text("Speed up Space switching").fontWeight(.semibold)
+                    Text(settings.enabled ? "Space Glide takes over when you lift your fingers." : "macOS handles every swipe.")
+                }
+                Toggle("Show Space indicator while switching", isOn: $settings.showSpaceIndicator)
             }
 
-            Section("Finish") {
-                Picker("Finish", selection: finish) {
-                    Text("Your curve").tag(Finish.curve)
-                    Text("Smooth (280 ms)").tag(Finish.smooth)
-                    Text("Quick (220 ms)").tag(Finish.quick)
-                    Text("Short (145 ms)").tag(Finish.short)
-                    Text("Faster macOS release").tag(Finish.release)
+            Section {
+                HStack(spacing: 7) {
+                    ForEach(Finish.allCases, id: \.self) { choice in
+                        Button {
+                            finish.wrappedValue = choice
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: choice.symbol)
+                                    .font(.system(size: 18, weight: .medium))
+                                    .frame(height: 24)
+                                Text(choice.rawValue).fontWeight(.semibold)
+                                Text(choice.timing(settings.durationMS)).font(.callout).monospacedDigit()
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 82)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(ChoiceStyle(selected: finish.wrappedValue == choice))
+                        .accessibilityAddTraits(finish.wrappedValue == choice ? .isSelected : [])
+                    }
                 }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
+            } header: { Text("Finish") } footer: {
                 Text(caption(for: finish.wrappedValue))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -102,20 +213,32 @@ private struct SwipeTab: View {
                     }
                     Toggle(isOn: $settings.matchSwipeSpeed) {
                         Text("Match swipe speed")
-                        Text("Fast flicks land up to 45% sooner with a sharper start. Slow swipes ease away and land up to 35% later.")
+                        Text("Fast flicks land up to 45% sooner. Slow swipes take up to 35% longer.")
+                    }
+                    LabeledContent {
+                        HStack {
+                            Slider(value: minimumSpeed, in: 0...100, step: 5)
+                            Text(minimumSpeed.wrappedValue == 0 ? "Off" : "\(Int(minimumSpeed.wrappedValue))%")
+                                .monospacedDigit()
+                                .frame(width: 60, alignment: .trailing)
+                        }
+                    } label: {
+                        Text("Minimum speed")
+                        Text("Slower swipes start their landing at this speed, as a share of a normal swipe.")
                     }
                 }
                 .disabled(!settings.enabled)
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.switch)
     }
 
     private func caption(for finish: Finish) -> String {
         switch finish {
-        case .curve: "Finishes along the curve from the Curve tab, in the time you set below."
-        case .smooth, .quick, .short: "Finishes in a fixed time, starting at your finger's speed."
-        case .release: "Doesn't animate. Tells macOS your fingers moved faster, so its own finish is quicker."
+        case .curve: "Edit the shape in Curve and set the duration below."
+        case .smooth, .quick, .short: "Starts at your finger’s speed and eases to a stop."
+        case .release: "macOS finishes the swipe using a higher release speed."
         }
     }
 }
@@ -127,30 +250,31 @@ private struct CurveTab: View {
     @State private var playToken = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CurveEditor(shape: $settings.shape, curve: $settings.curve, milliseconds: settings.durationMS,
-                        graphHeight: 250, playToken: $playToken)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                CurveEditor(shape: $settings.shape, curve: $settings.curve, milliseconds: settings.durationMS,
+                            graphHeight: 216, playToken: $playToken)
 
-            if settings.mode != GlideSettings.appleMode {
-                HStack {
-                    Image(systemName: "info.circle")
-                    Text("The curve is used when Finish is set to Your curve.")
-                    Spacer()
-                    Button("Use My Curve") { settings.mode = GlideSettings.appleMode }
+                if settings.mode != GlideSettings.appleMode {
+                    HStack {
+                        Image(systemName: "info.circle")
+                        Text("The curve is used when Finish is set to Your curve.")
+                        Spacer()
+                        Button("Use My Curve") { settings.mode = GlideSettings.appleMode }
+                    }
+                    .font(.callout)
                 }
-                .font(.callout)
-            }
 
-            Spacer(minLength: 0)
-
-            HStack {
-                Button("Restore Apple-style") { settings.shape = .apple }
-                Spacer()
-                Button("Preview") { playToken += 1 }
-                    .keyboardShortcut(.defaultAction)
+                HStack {
+                    Button("Restore Apple-style") { settings.shape = .apple }
+                    Spacer()
+                    Button("Preview", systemImage: "play.fill") { playToken += 1 }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
+            .padding(20)
         }
-        .padding(20)
     }
 }
 
@@ -177,11 +301,17 @@ private struct CurveEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Curve shape", selection: $shape) {
-                ForEach(CurveShape.allCases, id: \.self) { Text($0.title).tag($0) }
+            HStack {
+                Picker("Curve shape", selection: $shape) {
+                    ForEach(CurveShape.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Spacer()
+                Text("\(milliseconds) ms")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
 
             CurveGraphView(apple: shape == .apple, controls: shown, milliseconds: milliseconds, playToken: playToken) {
                 curve = $0
@@ -191,7 +321,7 @@ private struct CurveEditor: View {
 
             Text(shape == .apple
                  ? "Apple-style copies macOS's own spring and adapts to each swipe. Pick Custom to shape it yourself."
-                 : "Drag the blue handle for the start and the orange one for the landing. Across is time, up is progress.")
+                 : "Drag the cyan handle for the start and the orange one for the landing. Across is time, up is progress.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -199,27 +329,29 @@ private struct CurveEditor: View {
             if shape != .apple {
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
                     GridRow {
-                        handleSlider("Start time", 0, .blue)
+                        handleSlider("Start time", 0, .cyan)
                         handleSlider("End time", 2, .orange)
                     }
                     GridRow {
-                        handleSlider("Start progress", 1, .blue)
+                        handleSlider("Start progress", 1, .cyan)
                         handleSlider("End progress", 3, .orange)
                     }
                 }
             }
         }
-        .onChange(of: shape) { playToken += 1 }
+        .onChange(of: shape) {
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { playToken += 1 }
+        }
     }
 
     private func handleSlider(_ title: String, _ index: Int, _ tint: Color) -> some View {
         HStack {
             Text(title)
-                .foregroundStyle(tint)
                 .frame(width: 100, alignment: .leading)
             Slider(value: axis(index), in: 0...1) { editing in
-                if !editing { playToken += 1 }
+                if !editing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { playToken += 1 }
             }
+            .tint(tint)
             .accessibilityLabel(title)
             Text(String(format: "%.2f", axis(index).wrappedValue))
                 .monospacedDigit()
@@ -264,13 +396,30 @@ private struct MouseTab: View {
     var body: some View {
         Form {
             Section {
-                Picker("Switch Spaces with the mouse", selection: $settings.mouseMode) {
-                    ForEach(MouseMode.allCases) { Text($0.title).tag($0) }
+                HStack(spacing: 8) {
+                    ForEach(MouseMode.allCases) { mode in
+                        Button {
+                            settings.mouseMode = mode
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: mode == .off ? "power" : mode == .click ? "computermouse.fill" : "arrow.left.and.right")
+                                    .font(.title2)
+                                Text(mode.title).fontWeight(.medium)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 70)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(ChoiceStyle(selected: settings.mouseMode == mode))
+                        .accessibilityAddTraits(settings.mouseMode == mode ? .isSelected : [])
+                    }
                 }
-                .pickerStyle(.radioGroup)
+            } header: {
+                Text("Switch Spaces with the mouse")
             } footer: {
-                if settings.mouseMode == .click {
-                    Text("Back goes to the next Space, Forward to the previous one.")
+                switch settings.mouseMode {
+                case .off: Text("Your mouse buttons keep their usual actions.")
+                case .click: Text(settings.swapMouse ? "Forward goes to the next Space, Back to the previous one." : "Back goes to the next Space, Forward to the previous one.")
+                case .drag: Text(settings.swapMouse ? "Drag right for the next Space." : "Drag left for the next Space.")
                 }
             }
 
@@ -298,7 +447,7 @@ private struct MouseTab: View {
                 } header: {
                     Text("Hold and drag")
                 } footer: {
-                    Text("Works like four fingers on the trackpad: the Space follows the mouse both ways while you hold, so you can peek and change your mind. Let go moving forward to finish on your curve, moving back to return. Let go still and it goes on past halfway. Drag left for the next Space. A press without a drag still clicks normally.")
+                    Text("Drag to peek. Release while moving forward to switch or pull back to return. If you stop first, crossing halfway decides. A press without a drag still clicks.")
                 }
             }
 
@@ -310,7 +459,6 @@ private struct MouseTab: View {
                             .foregroundStyle(.green)
                     } else {
                         Label("Swipe the trackpad once so Space Glide can learn your swipe.", systemImage: "hand.draw")
-                            .foregroundStyle(.orange)
                     }
                 } footer: {
                     Text("If another app, like LinearMouse, also switches Spaces with the same button, turn that off there.")
@@ -318,6 +466,7 @@ private struct MouseTab: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.switch)
     }
 }
 
@@ -335,8 +484,12 @@ private struct KeyboardTab: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Previous Space") { ShortcutField(shortcut: $settings.previousShortcut, settings: settings) }
-                LabeledContent("Next Space") { ShortcutField(shortcut: $settings.nextShortcut, settings: settings) }
+                LabeledContent {
+                    ShortcutField(shortcut: $settings.previousShortcut, settings: settings)
+                } label: { Label("Previous Space", systemImage: "arrow.left.square.fill") }
+                LabeledContent {
+                    ShortcutField(shortcut: $settings.nextShortcut, settings: settings)
+                } label: { Label("Next Space", systemImage: "arrow.right.square.fill") }
             } footer: {
                 Text("Click a field, then press any key combination. Esc cancels. The switch happens on the display under the pointer. Press again to add Spaces, or the other shortcut to go back.")
             }
@@ -350,7 +503,7 @@ private struct KeyboardTab: View {
                     LabeledContent("Duration") {
                         HStack {
                             Slider(value: shortcutDuration, in: 120...900, step: 10) { editing in
-                                if !editing { playToken += 1 }
+                                if !editing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { playToken += 1 }
                             }
                             Text("\(settings.shortcutDurationMS) ms")
                                 .monospacedDigit()
@@ -361,7 +514,7 @@ private struct KeyboardTab: View {
                                 milliseconds: settings.shortcutDurationMS, graphHeight: 200, playToken: $playToken)
                     HStack {
                         Spacer()
-                        Button("Preview") { playToken += 1 }
+                        Button("Preview", systemImage: "play.fill") { playToken += 1 }
                     }
                 }
             } header: {
@@ -375,7 +528,6 @@ private struct KeyboardTab: View {
                 Section {
                     if !status.hasSwipeModel {
                         Label("Swipe the trackpad once so Space Glide can learn your swipe.", systemImage: "hand.draw")
-                            .foregroundStyle(.orange)
                     }
                 } footer: {
                     Text("If macOS already uses the same keys (such as ⌃← and ⌃→ for Mission Control), turn them off in System Settings → Keyboard → Keyboard Shortcuts → Mission Control.")
@@ -383,6 +535,7 @@ private struct KeyboardTab: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.switch)
     }
 }
 
@@ -399,6 +552,7 @@ private struct ShortcutField: View {
             Button(recording ? "Press keys…" : shortcut?.title ?? "Record Shortcut") {
                 recording ? stop() : start()
             }
+            .controlSize(.large)
             .frame(minWidth: 130)
             if shortcut != nil && !recording {
                 Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
@@ -443,6 +597,15 @@ private struct StatusTab: View {
 
     private func ms(_ value: Int?) -> String { value.map { "\($0) ms" } ?? "—" }
 
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(spacing: 4) {
+            Text(value).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(title).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
     var body: some View {
         Form {
             Section {
@@ -459,10 +622,16 @@ private struct StatusTab: View {
             }
 
             Section("Last Space change") {
-                LabeledContent("With Space Glide", value: ms(status.boostedTime))
-                LabeledContent("macOS on its own", value: ms(status.normalTime))
-                LabeledContent("Swipes seen", value: "\(status.releases)")
-                LabeledContent("Sped up", value: "\(status.spedUp)")
+                HStack {
+                    metric("Space Glide", ms(status.boostedTime))
+                    Divider()
+                    metric("macOS alone", ms(status.normalTime))
+                    Divider()
+                    metric("Swipes seen", "\(status.releases)")
+                    Divider()
+                    metric("Sped up", "\(status.spedUp)")
+                }
+                .padding(.vertical, 8)
             }
 
             Section {
@@ -484,5 +653,6 @@ private struct StatusTab: View {
             }
         }
         .formStyle(.grouped)
+        .toggleStyle(.switch)
     }
 }

@@ -13,8 +13,8 @@ macOS menu bar app that finishes trackpad Space swipes on a custom curve. Swift 
 
 ## Layout
 
-- `Sources/GlideCore`: pure, testable logic (`DockSpring`, `Bezier`, `Shape`, `Curve`, `SpaceLayout`, `adjustedVelocity`). Uses `package` access. No AppKit, no private APIs.
-- `Sources/SpaceGlide`: `AppDelegate` (event tap, landing animation, menu), `HIDAccess` (private IOHIDEvent/SkyLight bridge), `SpaceReader` (SkyLight Space list), `DockSwipe` (private CGEvent fields), `CurveEditor` (curve window), `main.swift` (entry, `--check`).
+- `Sources/GlideCore`: pure, testable logic (`DockSpring`, `Bezier`, `CurveShape`, `Curve`, `SpaceLayout`, `adjustedVelocity`, `AdaptiveTiming`, `MouseDrag`, `KeyShortcut`). Uses `package` access. No AppKit, no private APIs.
+- `Sources/SpaceGlide`: `AppDelegate` (event tap, `trackSwipe` finger logic, landing animation, mouse, menu), `HIDAccess` (private IOHIDEvent/SkyLight bridge), `SyntheticSwipe` (recorded swipe model for mouse swipes), `SpaceReader` (SkyLight Space list), `DockSwipe` (private CGEvent fields), `Settings` + `SettingsView` (shared settings, Settings window), `CurveEditor` (curve graph), `main.swift` (entry, `--check`, `--settings`).
 
 ## Versioning
 
@@ -27,4 +27,7 @@ macOS menu bar app that finishes trackpad Space swipes on a custom curve. Swift 
 - The Accessibility permission is tied to the code signature. Ad-hoc builds lose it every rebuild; the "Space Glide Local Signing" cert (`make cert`) keeps it. Bundle ID `local.spaceglide.editor`: changing it resets permissions and saved settings.
 - codesign fails inside iCloud ("resource fork … detritus"). `scripts/build.sh` signs in a temp dir and copies the app back with `ditto`.
 - The event tap runs on the main thread. Keep work in `handle(_:event:proxy:)` and `tick` minimal; no WindowServer calls on the release path.
+- Event recorder: `defaults write local.spaceglide.editor recordEvents -bool true`, relaunch, then every Dock gesture event is logged (phase, progress, velocity, tagged). Turn off with `defaults delete local.spaceglide.editor recordEvents`. Quartz strips the tag from posted progress frames (they log `tagged false`); only the release keeps it.
+- Mouse tools that switch Spaces may post short synthetic swipes (~70 ms, ~5 ms apart, speed ~3). Those already go through the landing path.
+- Mouse swipes replay the recorded trackpad swipe (`GestureTemplates`). Its events carry the recording's pointer location, and the Dock switches the display at an event's location, so every posted swipe event gets the real pointer location. A cancel must set phase 8 in field 132, field 134 and the HID payload, and clear field 59, or the Dock finishes the switch.
 - Debug with `make logs` (subsystem `local.spaceglide.editor`). Permission problems show up in `log show --predicate 'process == "tccd"'`.

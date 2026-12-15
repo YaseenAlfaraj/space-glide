@@ -95,3 +95,13 @@ package enum SwitchQueue {
         return (.none, next - landing)
     }
 }
+
+extension SpaceLayout {
+    /// Continuous, zero-based position of a swipe within one Dock segment.
+    /// The Dock can rubber-band beyond either edge of the display.
+    package func position(at progress: Double) -> Double {
+        guard count > 1, progress.isFinite else { return Double(index) }
+        let offset = min(1, max(-1, progress / step))
+        return min(Double(count - 1), max(0, Double(index) + offset))
+    }
+}
